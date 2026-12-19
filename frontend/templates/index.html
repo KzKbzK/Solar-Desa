@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Solar Desa: Panel Surya dan Prediksi Baterai</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
+    integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}" />
+</head>
+
+<body>
+  <header class="site-header border-bottom bg-white sticky-top">
+    <div class="container-xl py-2 px-3 px-md-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div class="d-flex align-items-center gap-3">
+        <div class="brand-glyph" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="square">
+            <rect x="3" y="4" width="18" height="12" rx="1"></rect>
+            <line x1="9" y1="4" x2="9" y2="16"></line>
+            <line x1="15" y1="4" x2="15" y2="16"></line>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+            <line x1="12" y1="16" x2="12" y2="20"></line>
+            <line x1="8" y1="20" x2="16" y2="20"></line>
+          </svg>
+        </div>
+        <div>
+          <h1 class="site-title mb-0">Solar Desa</h1>
+          <p class="site-subtitle mb-0">INA219, LCD I2C 16x2, dan prediksi sisa daya 3 hari</p>
+        </div>
+      </div>
+
+      <nav class="d-flex flex-wrap align-items-center gap-2" aria-label="Kontrol sistem">
+        <span id="badge-hw-mode" class="status-tag {% if mock_hardware %}status-warn{% else %}status-ok{% endif %}">
+          {% if mock_hardware %}Mock hardware{% else %}Raspberry Pi live{% endif %}
+        </span>
+        <span id="badge-db-status" class="status-tag status-neutral">Memeriksa MySQL</span>
+        <button id="btn-toggle-dummy" type="button" class="btn btn-sm btn-outline-solar">
+          Data dummy: aktif
+        </button>
+        <button id="btn-read-sensor" type="button" class="btn btn-sm btn-solar">
+          Baca sensor sekarang
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container-xl px-3 px-md-4 py-4">
+    <div id="global-alert" class="notice-banner notice-info d-none mb-3" role="status" aria-live="polite"></div>
+
+    <!-- Primary operational readout (asymmetric 7/5 hierarchy) -->
+    <section class="row g-3 mb-4" aria-label="Status utama baterai dan prediksi">
+      <div class="col-12 col-lg-7">
+        <div class="panel panel-primary h-100">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+              <h2 class="panel-title mb-0">Kondisi baterai dan daya masuk</h2>
+              <p class="panel-meta mb-0">Sumber pembacaan: <span id="metric-source">memuat</span></p>
+            </div>
+            <button id="btn-refresh" type="button" class="btn btn-sm btn-outline-secondary">
+              Muat ulang data
+            </button>
+          </div>
+
+          <div class="row g-3 align-items-end">
+            <div class="col-12 col-sm-6">
+              <div class="readout-label">Kapasitas baterai saat ini</div>
+              <div class="d-flex align-items-baseline gap-2">
+                <span id="metric-battery-pct" class="readout-hero tabular-nums">--%</span>
+                <span id="metric-voltage" class="readout-sub tabular-nums">-- V</span>
+              </div>
+              <div class="battery-track mt-2" aria-label="Persentase baterai">
+                <div id="battery-progress" class="battery-fill" role="progressbar" style="width: 0%;" aria-valuenow="0"
+                  aria-valuemin="0" aria-valuemax="100"></div>
+              </div>
+              <div class="d-flex justify-content-between mt-2 small text-muted-ink tabular-nums">
+                <span id="metric-remaining-wh">Sisa: -- Wh</span>
+                <span>Nominal: {{ "%.0f"|format(battery_capacity_wh) }} Wh</span>
+              </div>
+            </div>
+
+            <div class="col-12 col-sm-6">
+              <div class="readout-label">Daya masuk panel surya</div>
+              <div class="d-flex align-items-baseline gap-2 mb-2">
+                <span id="metric-power-w" class="readout-secondary tabular-nums">-- W</span>
+                <span id="metric-current" class="readout-sub tabular-nums">-- A</span>
+              </div>
+              <div class="lcd-screen" aria-label="Pratinjau layar LCD I2C 16x2">
+                <div id="lcd-line-1">Bat: --.-% </div>
+                <div id="lcd-line-2">In : -.-- W </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-5">
+        <div class="panel h-100 d-flex flex-column justify-content-between gap-3">
+          <div>
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <h2 class="panel-title mb-0">Prediksi sisa waktu</h2>
+                <p class="panel-meta mb-0">Berdasarkan rata-rata 3 hari terakhir</p>
+              </div>
+              <span id="metric-eta-updated" class="small text-muted-ink">--</span>
+            </div>
+
+            <div class="d-flex align-items-baseline gap-2 mt-2">
+              <span id="metric-eta-value" class="readout-hero tabular-nums">--</span>
+              <span id="metric-eta-unit" class="readout-unit"></span>
+            </div>
+            <p class="small text-muted-ink mb-0 mt-1 tabular-nums">
+              Konsumsi rata-rata 3 hari: <strong id="metric-avg-3d" class="text-ink">-- Wh/hari</strong>
+            </p>
+          </div>
+
+          <div class="led-strip pt-3 border-top">
+            <div class="readout-label mb-2">Status LED indikator GPIO</div>
+            <div class="d-flex flex-wrap gap-3">
+              <div class="led-item">
+                <span id="led-green-dot" class="led-diode led-green" aria-hidden="true"></span>
+                <div>
+                  <div class="small fw-semibold">Hijau (penuh 100%)</div>
+                  <div id="led-green-label" class="x-small text-muted-ink">Mati</div>
+                </div>
+              </div>
+              <div class="led-item">
+                <span id="led-red-dot" class="led-diode led-red" aria-hidden="true"></span>
+                <div>
+                  <div class="small fw-semibold">Merah (rendah &lt; 20%)</div>
+                  <div id="led-red-label" class="x-small text-muted-ink">Mati</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Charts with question-driven titles -->
+    <section class="row g-3 mb-4" aria-label="Grafik riwayat daya dan penggunaan">
+      <div class="col-12 col-lg-7">
+        <div class="panel h-100">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+            <div>
+              <h2 class="panel-title mb-0">Bagaimana perubahan daya masuk dari panel?</h2>
+              <p class="panel-meta mb-0">Riwayat pembacaan <code>telemetry_logs</code> (Watt)</p>
+            </div>
+            <span id="power-history-count" class="status-tag status-neutral">0 titik</span>
+          </div>
+          <div class="chart-box">
+            <canvas id="powerChart" aria-label="Grafik riwayat daya masuk panel surya"></canvas>
+            <div id="power-empty" class="chart-empty d-none">
+              Belum ada pembacaan sensor. Klik <strong>Baca sensor sekarang</strong> atau aktifkan data dummy.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-5">
+        <div class="panel h-100">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+            <div>
+              <h2 class="panel-title mb-0">Berapa konsumsi 3 hari terakhir?</h2>
+              <p class="panel-meta mb-0">Dibanding garis rata-rata harian (Wh)</p>
+            </div>
+            <span id="usage-avg-pill" class="status-tag status-neutral tabular-nums">Avg: --</span>
+          </div>
+          <div class="chart-box">
+            <canvas id="usageChart" aria-label="Grafik tren penggunaan 3 hari"></canvas>
+            <div id="usage-empty" class="chart-empty d-none">
+              Belum ada laporan 3 hari. Kirim payload JSON pada formulir di bawah.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Prediction input and history table (5/7 split) -->
+    <section class="row g-3" aria-label="Input prediksi dan riwayat laporan">
+      <div class="col-12 col-lg-5">
+        <div class="panel h-100">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div>
+              <h2 class="panel-title mb-0">Hitung prediksi dari JSON 3 hari</h2>
+              <p class="panel-meta mb-0">Mengirim ke <code>POST /api/usage-3d</code></p>
+            </div>
+            <button id="btn-load-sample" type="button" class="btn btn-sm btn-outline-secondary">
+              Isi contoh
+            </button>
+          </div>
+
+          <form id="usage-3d-form" novalidate>
+            <label for="usage-json-input" class="form-label small fw-semibold mt-2">
+              Payload JSON (<code>remaining_wh</code> dan minimal 3 entri <code>daily_usage_json</code>)
+            </label>
+            <textarea id="usage-json-input" class="form-control json-input" rows="9" spellcheck="false"
+              placeholder='{"remaining_wh": 42.5, "daily_usage_json": [...]}' required></textarea>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+              <span class="x-small text-muted-ink">
+                Di atas 1 hari ditampilkan sebagai <strong>hari</strong>, selain itu <strong>jam</strong>.
+              </span>
+              <button id="btn-submit-usage" type="submit" class="btn btn-solar">
+                Hitung dan simpan
+              </button>
+            </div>
+          </form>
+          <div id="usage-form-feedback" class="notice-banner d-none mt-3 mb-0 small" role="alert"></div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-7">
+        <div class="panel h-100 p-0 overflow-hidden">
+          <div class="p-3 pb-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <h2 class="panel-title mb-0">Riwayat laporan prediksi</h2>
+              <p class="panel-meta mb-0">Catatan terbaru dari <code>usage_3d_reports</code></p>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 small">
+              <thead>
+                <tr>
+                  <th class="ps-3">Sisa waktu (ETA)</th>
+                  <th class="text-end">Sisa (Wh)</th>
+                  <th class="text-end">Rata-rata 3 hari</th>
+                  <th class="text-end pe-3">Waktu simpan</th>
+                </tr>
+              </thead>
+              <tbody id="reports-table-body">
+                <tr>
+                  <td colspan="4" class="text-center text-muted-ink py-4">
+                    Memuat riwayat prediksi.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container-xl px-3 px-md-4 py-3 text-muted-ink small">
+    <span>Solar Desa · Dioda Schottky blocking terpasang seri pada jalur positif panel surya sebelum IN+ INA219.</span>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous"
+    defer></script>
+  <script src="{{ url_for('static', filename='js/dummy.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/api.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/charts.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+</body>
+
+</html>
